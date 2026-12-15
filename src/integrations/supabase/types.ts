@@ -831,6 +831,7 @@ export type Database = {
         Row: {
           conversation_id: string
           id: string
+          is_archived: boolean
           joined_at: string
           user_id: string
         }
@@ -838,12 +839,14 @@ export type Database = {
         Insert: {
           conversation_id: string
           id?: string
+          is_archived?: boolean
           joined_at?: string
           user_id: string
         }
         Update: {
           conversation_id?: string
           id?: string
+          is_archived?: boolean
           joined_at?: string
           user_id?: string
         }
@@ -3746,6 +3749,10 @@ export type Database = {
         Args: { _session_id: string; _user_id: string }
         Returns: boolean
       }
+      delete_chat_permanently: {
+        Args: { _conversation_id: string }
+        Returns: undefined
+      }
       delete_own_comment: { Args: { comment_id: string }; Returns: boolean }
       get_or_create_direct_conversation: {
         Args: { _other_user_id: string }
@@ -3768,6 +3775,10 @@ export type Database = {
       }
       respond_rental_request: {
         Args: { _id: string; _status: string }
+        Returns: undefined
+      }
+      set_chat_archived: {
+        Args: { _archived: boolean; _conversation_id: string }
         Returns: undefined
       }
       update_last_seen: { Args: Record<PropertyKey, never>; Returns: undefined }

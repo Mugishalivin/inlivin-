@@ -10,9 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { LoadingList, LoadingChat } from "@/components/LoadingSkeletons";
 import { motion, AnimatePresence } from "framer-motion";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { MediaViewer } from "@/components/MediaViewer";
 import { uniqueChatThreads } from "@/lib/chat-list";
+import { deleteChatPermanently } from "@/lib/chat-actions";
 import {
   MessageCircle, Search, Send, User, ArrowLeft, Phone, Video,
   MoreVertical, Paperclip, Trash2, Check, CheckCheck,
@@ -35,6 +36,7 @@ const EMOJI_REACTIONS = [
 interface ConversationWithDetails {
   id: string;
   updated_at: string;
+  is_archived?: boolean;
   is_group?: boolean | null;
   group_name?: string | null;
   participants: { user_id: string; profile: { display_name: string | null; avatar_url: string | null; username: string | null } }[];
@@ -101,12 +103,7 @@ export default function MessagesPage() {
   const [voiceNoteUrl, setVoiceNoteUrl] = useState<string | null>(null);
   const [voiceNoteLabel, setVoiceNoteLabel] = useState<string | null>(null);
   const [mutedConvos, setMutedConvos] = useState<Set<string>>(new Set());
-  const [archivedConvos, setArchivedConvos] = useState<Set<string>>(() => {
-    try {
-      const raw = user?.id ? localStorage.getItem(`archived-convos-${user.id}`) : null;
-      return new Set(raw ? (JSON.parse(raw) as string[]) : []);
-    } catch { return new Set(); }
-  });
+  const [deleteChatTarget, setDeleteChatTarget] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [msgInfoId, setMsgInfoId] = useState<string | null>(null);
   const [showCallSheet, setShowCallSheet] = useState(false);
@@ -182,7 +179,7 @@ export default function MessagesPage() {
       if (!user) return [];
       const { data: participations, error: participationsError } = await supabase
         .from("conversation_participants")
-        .select("conversation_id, conversations(id, created_at, updated_at, is_group, group_name)")
+        .select("conversation_id, is_archived, conversations(id, created_at, updated_at, is_group, group_name)")
         .eq("user_id", user.id)
         .order("joined_at", { ascending: false });
       if (participationsError) throw participationsError;
@@ -238,7 +235,7 @@ export default function MessagesPage() {
           }));
 
         const lastMessage = lastMessageMap.get(convoRecord.id);
-        acc.push({ ...convoRecord, participants, lastMessage: lastMessage || undefined });
+        acc.push({ ...convoRecord, is_archived: row.is_archived, participants, lastMessage: lastMessage || undefined });
         return acc;
       }, []);
     },
@@ -620,20 +617,19 @@ const sendMessage = useMutation({
   // Calling is fully handled by CallContext (mesh WebRTC, group support, secure signalling).
 
 
-  // Delete conversation
-  // "Delete" only tucks the chat away for you — history stays intact for everyone.
+  const archivedConvos = useMemo(() => new Set(conversations.filter((c) => c.is_archived).map((c) => c.id)), [conversations]);
   const deleteConversation = useMutation({
-    mutationFn: async (convoId: string) => convoId,
-    onSuccess: (convoId) => {
-      setArchivedConvos((prev) => {
-        const next = new Set(prev);
-        next.add(convoId);
-        try { localStorage.setItem(`archived-convos-${user?.id}`, JSON.stringify([...next])); } catch { /* noop */ }
-        return next;
-      });
+    mutationFn: (convoId: string) => deleteChatPermanently(supabase, convoId),
+    onSuccess: (_, convoId) => {
+      queryClient.setQueryData(["conversations", user?.id], (rows: ConversationWithDetails[] = []) => rows.filter((c) => c.id !== convoId));
+      queryClient.removeQueries({ queryKey: ["messages", convoId] });
+      queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      setDeleteChatTarget(null);
       setActiveConvo(null);
-      toast.success("Chat moved to Archived — history is kept");
+      setShowArchived(false);
+      toast.success("Chat permanently deleted");
     },
+    onError: (error: Error) => toast.error(error.message),
   });
 
   const formatTime = (date: string) => {
@@ -682,20 +678,22 @@ const sendMessage = useMutation({
     });
   }, []);
 
-  const toggleArchive = useCallback((convoId: string) => {
-    setArchivedConvos((prev) => {
-      const next = new Set(prev);
-      if (next.has(convoId)) {
-        next.delete(convoId);
-        toast.success("Unarchived");
-      } else {
-        next.add(convoId);
-        toast.success("Archived");
-      }
-      try { localStorage.setItem(`archived-convos-${user?.id}`, JSON.stringify([...next])); } catch { /* noop */ }
-      return next;
-    });
-  }, []);
+  const archiveConversation = useMutation({
+    mutationFn: async ({ id, archived }: { id: string; archived: boolean }) => {
+      const { error } = await supabase.rpc("set_chat_archived", { _conversation_id: id, _archived: archived });
+      if (error) throw error;
+    },
+    onSuccess: (_, { id, archived }) => {
+      queryClient.setQueryData(["conversations", user?.id], (rows: ConversationWithDetails[] = []) => rows.map((c) => c.id === id ? { ...c, is_archived: archived } : c));
+      queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      setActiveConvo(null);
+      setShowArchived(false);
+      setSearchConvos("");
+      toast.success(archived ? "Archived" : "Moved to inbox");
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  const toggleArchive = (id: string) => archiveConversation.mutate({ id, archived: !archivedConvos.has(id) });
 
   const copyMessage = useCallback((content: string) => {
     navigator.clipboard.writeText(content);
@@ -990,6 +988,21 @@ const sendMessage = useMutation({
   // Incoming calls, WebRTC negotiation and media state now live in CallContext.
 
 
+  const deleteChatDialog = (
+    <Dialog open={!!deleteChatTarget} onOpenChange={(open) => !open && !deleteConversation.isPending && setDeleteChatTarget(null)}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>Delete chat forever?</DialogTitle>
+          <DialogDescription>This removes this conversation, all messages and call history for everyone in the chat. This cannot be undone.</DialogDescription>
+        </DialogHeader>
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" disabled={deleteConversation.isPending} onClick={() => setDeleteChatTarget(null)}>Cancel</Button>
+          <Button variant="destructive" disabled={deleteConversation.isPending} onClick={() => deleteChatTarget && deleteConversation.mutate(deleteChatTarget)}>{deleteConversation.isPending ? "Deleting..." : "Delete forever"}</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+
   // ======================== CHAT VIEW ========================
   if (activeConvo) {
     const convo = (conversations as ConversationWithDetails[]).find(c => c.id === activeConvo);
@@ -998,6 +1011,7 @@ const sendMessage = useMutation({
 
     return (
       <div className="flex flex-col h-[calc(100vh-4rem)]">
+        {deleteChatDialog}
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-white/10 bg-white/5 p-4 backdrop-blur-2xl">
           <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setActiveConvo(null)}>
@@ -1077,7 +1091,7 @@ const sendMessage = useMutation({
                   <Archive size={14} className="mr-2" /> Archive
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem className="text-destructive" onClick={() => deleteConversation.mutate(activeConvo)}>
+                <DropdownMenuItem className="text-destructive" onClick={() => setDeleteChatTarget(activeConvo)}>
                   <Trash2 size={14} className="mr-2" /> Delete Chat
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -1710,6 +1724,7 @@ const sendMessage = useMutation({
   // ======================== CONVERSATION LIST ========================
   return (
     <div className="p-6 md:p-8 max-w-5xl">
+      {deleteChatDialog}
       <div className="flex items-center justify-between mb-6">
         <div>
           <h1 className="font-display text-2xl md:text-3xl font-extrabold text-foreground">
@@ -1773,7 +1788,7 @@ const sendMessage = useMutation({
                 {/* Quick actions */}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-7 w-7 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                    <Button variant="ghost" size="icon" aria-label="Chat options" className="h-7 w-7 shrink-0">
                       <MoreVertical size={14} />
                     </Button>
                   </DropdownMenuTrigger>
@@ -1786,7 +1801,7 @@ const sendMessage = useMutation({
                       <Archive size={12} className="mr-2" /> {archivedConvos.has(convo.id) ? "Unarchive" : "Archive"}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem className="text-destructive" onClick={() => deleteConversation.mutate(convo.id)}>
+                    <DropdownMenuItem className="text-destructive" onClick={() => setDeleteChatTarget(convo.id)}>
                       <Trash2 size={12} className="mr-2" /> Delete
                     </DropdownMenuItem>
                   </DropdownMenuContent>
