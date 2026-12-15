@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCall } from "@/contexts/CallContext";
@@ -12,8 +12,9 @@ import { LoadingList, LoadingChat } from "@/components/LoadingSkeletons";
 import { motion, AnimatePresence } from "framer-motion";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { MediaViewer } from "@/components/MediaViewer";
+import { uniqueChatThreads } from "@/lib/chat-list";
 import {
-  MessageCircle, Search, Send, User, ArrowLeft, Plus, Phone, Video,
+  MessageCircle, Search, Send, User, ArrowLeft, Phone, Video,
   MoreVertical, Paperclip, Trash2, Check, CheckCheck,
   Copy, Reply, Forward, Star, StarOff, Edit2, X, Mic, MicOff,
   SmilePlus, Archive, BellOff, Bell, Info, Heart, ThumbsUp, Laugh, Flame as Fire, Hand,
@@ -81,9 +82,6 @@ export default function MessagesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeConvo, setActiveConvo] = useState<string | null>(null);
   const [messageText, setMessageText] = useState("");
-  const [searchUsers, setSearchUsers] = useState("");
-  const [debouncedSearchUsers, setDebouncedSearchUsers] = useState("");
-  const [showNewChat, setShowNewChat] = useState(false);
   const [searchConvos, setSearchConvos] = useState("");
   const [attachFile, setAttachFile] = useState<File | null>(null);
   const [editingMsg, setEditingMsg] = useState<string | null>(null);
@@ -143,13 +141,6 @@ export default function MessagesPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setDebouncedSearchUsers(searchUsers.trim());
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [searchUsers]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
       setDebouncedCallAddUserSearch(callAddUserSearch.trim());
     }, 220);
     return () => window.clearTimeout(timer);
@@ -168,8 +159,6 @@ export default function MessagesPage() {
     },
     onSuccess: (convoId) => {
       setActiveConvo(convoId ?? null);
-      setShowNewChat(false);
-      setSearchUsers("");
       searchParams.delete("chatWith");
       setSearchParams(searchParams, { replace: true });
       queryClient.invalidateQueries({ queryKey: ["conversations"] });
@@ -212,10 +201,11 @@ export default function MessagesPage() {
       const otherUserIds = Array.from(new Set((allParticipants ?? []).map((p) => p.user_id)));
       const profileMap = new Map<string, { display_name: string | null; avatar_url: string | null; username: string | null }>();
       if (otherUserIds.length) {
-        const { data: profiles } = await supabase
+        const { data: profiles, error: profilesError } = await supabase
           .from("profiles")
           .select("user_id, display_name, avatar_url, username")
           .in("user_id", otherUserIds);
+        if (profilesError) throw profilesError;
         (profiles ?? []).forEach((profile) => {
           profileMap.set(profile.user_id, profile);
         });
@@ -322,41 +312,7 @@ export default function MessagesPage() {
         .limit(8);
       return (data ?? []) as Array<{ user_id: string; display_name: string | null; avatar_url: string | null; username: string | null; last_seen_at?: string | null }>;
     },
-    enabled: !!user && showNewChat && !debouncedSearchUsers,
-  });
-
-  const { data: searchResults = [] } = useQuery({
-    queryKey: ["search-users-chat", debouncedSearchUsers],
-    queryFn: async () => {
-      if (!debouncedSearchUsers) return [];
-      const term = escapeIlike(debouncedSearchUsers);
-      const select = "user_id, display_name, avatar_url, username, last_seen_at";
-      try {
-        const [nameRes, userRes] = await Promise.all([
-          supabase
-            .from("profiles")
-            .select(select)
-            .neq("user_id", user!.id)
-            .ilike("display_name", `%${term}%`)
-            .limit(10),
-          supabase
-            .from("profiles")
-            .select(select)
-            .neq("user_id", user!.id)
-            .ilike("username", `%${term}%`)
-            .limit(10),
-        ]);
-        const merged = dedupeProfiles([
-          ...(nameRes.data ?? []),
-          ...(userRes.data ?? []),
-        ] as Array<{ user_id: string; display_name: string | null; avatar_url: string | null; username: string | null; last_seen_at?: string | null }>);
-        return merged;
-      } catch (error) {
-        console.error("Search error:", error);
-        return [];
-      }
-    },
-    enabled: !!user && debouncedSearchUsers.length > 1,
+    enabled: !!user && showCallSheet,
   });
 
   const { data: callUserSuggestions = [] } = useQuery({
@@ -461,10 +417,10 @@ export default function MessagesPage() {
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" },
         () => queryClient.invalidateQueries({ queryKey: ["conversations"] })
       )
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "conversation_participants", filter: `user_id=eq.${user.id}` },
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversation_participants", filter: `user_id=eq.${user.id}` },
         () => queryClient.invalidateQueries({ queryKey: ["conversations"] })
       )
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversations" },
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations" },
         () => queryClient.invalidateQueries({ queryKey: ["conversations"] })
       )
       .subscribe();
@@ -655,7 +611,7 @@ const sendMessage = useMutation({
     onSuccess: () => {
       setForwardMsg(null);
       setForwardSearch("");
-      toast.success("Forwarded to artist");
+      toast.success("Message forwarded");
       queryClient.invalidateQueries({ queryKey: ["conversations"] });
     },
     onError: (err: any) => toast.error(err.message),
@@ -1011,18 +967,16 @@ const sendMessage = useMutation({
 
   const filteredConversations = useMemo(() => {
     const q = searchConvos.trim().toLowerCase();
-    const filtered = (conversations as ConversationWithDetails[]).filter((c) => {
+    const filtered = uniqueChatThreads(conversations as ConversationWithDetails[]).filter((c) => {
       if (archivedConvos.has(c.id) && !showArchived) return false;
       if (showArchived && !archivedConvos.has(c.id)) return false;
       if (!q) return true;
-      const name = c.participants[0]?.profile?.display_name || "";
+      const name = c.group_name || c.participants[0]?.profile?.display_name || "";
       const uname = c.participants[0]?.profile?.username || "";
       return name.toLowerCase().includes(q) || uname.toLowerCase().includes(q);
     });
 
-    // Keep every thread (groups, and chats where the other person left) so no history is lost.
-    const activity = (c: ConversationWithDetails) => new Date(c.lastMessage?.created_at || c.updated_at).getTime();
-    return [...filtered].sort((a, b) => activity(b) - activity(a));
+    return filtered;
   }, [conversations, archivedConvos, showArchived, searchConvos]);
 
   const activeConversation = useMemo(() => (activeConvo ? (conversations as ConversationWithDetails[]).find((c) => c.id === activeConvo) : null), [activeConvo, conversations]);
@@ -1059,7 +1013,7 @@ const sendMessage = useMutation({
             <span className="absolute bottom-0 right-0 w-3 h-3 rounded-full bg-green-500 border-2 border-background" />
           </Link>
           <div className="flex-1">
-            <Link to={`/profile/${localOtherUser?.user_id}`} className="font-display font-bold text-sm hover:text-primary transition-colors">{localOtherUser?.profile?.display_name || "Artist"}</Link>
+            <Link to={`/profile/${localOtherUser?.user_id}`} className="font-display font-bold text-sm hover:text-primary transition-colors">{activeConversation?.group_name || localOtherUser?.profile?.display_name || localOtherUser?.profile?.username || "Account unavailable"}</Link>
             {otherTyping ? (
               <p className="flex items-center gap-1 text-[10px] text-primary font-medium">
                 Typing
@@ -1186,7 +1140,7 @@ const sendMessage = useMutation({
                           className={`flex ${isMe ? "justify-end" : "justify-start"} mb-1 group/msg`}
                         >
                           {!isMe && showAvatar && (
-                            <Link to={`/profile/${msg.sender_id}`} title={senderOf(msg.sender_id).display_name || "Artist"} className="mr-2 mt-1 flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-muted">
+                            <Link to={`/profile/${msg.sender_id}`} title={senderOf(msg.sender_id).display_name || "Account unavailable"} className="mr-2 mt-1 flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-muted">
                               {senderOf(msg.sender_id).avatar_url ? (
                                 <img src={senderOf(msg.sender_id).avatar_url!} alt="" className="w-full h-full object-cover" />
                               ) : (
@@ -1202,7 +1156,7 @@ const sendMessage = useMutation({
                               <button className="rounded p-1 hover:bg-white/10" onClick={() => setShowEmojiFor(showEmojiFor === msg.id ? null : msg.id)}>
                                 <SmilePlus size={12} className="text-muted-foreground" />
                               </button>
-                              <button className="rounded p-1 hover:bg-white/10" onClick={() => setReplyTo({ id: msg.id, content: msg.content, sender: isMe ? "You" : (localOtherUser?.profile?.display_name || "Artist") })}>
+                              <button className="rounded p-1 hover:bg-white/10" onClick={() => setReplyTo({ id: msg.id, content: msg.content, sender: isMe ? "You" : (localOtherUser?.profile?.display_name || "Account unavailable") })}>
                                 <Reply size={12} className="text-muted-foreground" />
                               </button>
                               <DropdownMenu>
@@ -1280,12 +1234,12 @@ const sendMessage = useMutation({
                                 isMe ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md border border-border bg-card text-card-foreground"
                               }`}>
                                 {!isMe && showAvatar && isGroupChat && (
-                                  <p className="mb-0.5 text-[11px] font-semibold text-primary">{senderOf(msg.sender_id).display_name || senderOf(msg.sender_id).username || "Artist"}</p>
+                                  <p className="mb-0.5 text-[11px] font-semibold text-primary">{senderOf(msg.sender_id).display_name || senderOf(msg.sender_id).username || "Account unavailable"}</p>
                                 )}
                                 {msg.deleted_for_all ? (
                                   <p className="italic opacity-70">This message was deleted</p>
                                 ) : (
-                                  <div>{renderMessageContent(msg, { isMine: isMe, avatarUrl: isMe ? profile?.avatar_url : senderOf(msg.sender_id).avatar_url, senderName: isMe ? "You" : (senderOf(msg.sender_id).display_name || "Artist") })}</div>
+                                  <div>{renderMessageContent(msg, { isMine: isMe, avatarUrl: isMe ? profile?.avatar_url : senderOf(msg.sender_id).avatar_url, senderName: isMe ? "You" : (senderOf(msg.sender_id).display_name || "Account unavailable") })}</div>
                                 )}
                                 <div className="flex items-center gap-1 justify-end mt-0.5 opacity-70">
                                   <p className="text-[10px]">
@@ -1543,7 +1497,7 @@ const sendMessage = useMutation({
                         {profile.avatar_url ? <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" /> : <User size={12} className="text-muted-foreground" />}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium">{profile.display_name || "Artist"}</p>
+                        <p className="truncate text-sm font-medium">{profile.display_name || "Account unavailable"}</p>
                         {profile.username && <p className="text-[11px] text-white/60">@{profile.username}</p>}
                       </div>
                     </button>
@@ -1562,12 +1516,12 @@ const sendMessage = useMutation({
                     {profile.avatar_url ? <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" /> : <User size={12} className="text-muted-foreground" />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{profile.display_name || "Artist"}</p>
+                    <p className="truncate text-sm font-medium">{profile.display_name || "Account unavailable"}</p>
                     {profile.username && <p className="text-[11px] text-white/60">@{profile.username}</p>}
                   </div>
                 </button>
               )) : (
-                <p className="py-4 text-center text-sm text-white/60">{forwardSuggestions.length ? "Tap a suggestion or search someone else." : "Search artists or start from your follow list."}</p>
+                <p className="py-4 text-center text-sm text-white/60">{forwardSuggestions.length ? "Tap a suggestion or search someone else." : "Search people or choose from your follow list."}</p>
               )}
             </div>
           </DialogContent>
@@ -1588,7 +1542,7 @@ const sendMessage = useMutation({
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-3 text-sm backdrop-blur-xl">{msg.content}</div>
                   <div className="text-xs space-y-1 text-white/60">
                     <p>Sent: {new Date(msg.created_at).toLocaleString()}</p>
-                    <p>From: {msg.sender_id === user!.id ? "You" : (localOtherUser?.profile?.display_name || "Artist")}</p>
+                    <p>From: {msg.sender_id === user!.id ? "You" : (localOtherUser?.profile?.display_name || "Account unavailable")}</p>
                     <p>Status: Delivered ✓✓</p>
                   </div>
                 </div>
@@ -1710,7 +1664,7 @@ const sendMessage = useMutation({
                           )}
                         </div>
                         <span className="flex-1 truncate text-sm font-medium">
-                          {participant.profile?.display_name || participant.profile?.username || "Artist"}
+                          {participant.profile?.display_name || participant.profile?.username || "Account unavailable"}
                         </span>
                         <span className="text-xs text-muted-foreground">{checked ? "Joining" : "Skip"}</span>
                       </button>
@@ -1753,86 +1707,6 @@ const sendMessage = useMutation({
     );
   }
 
-  // ======================== NEW CHAT ========================
-  if (showNewChat) {
-    return (
-      <div className="p-6 md:p-8 max-w-5xl">
-        <div className="flex items-center gap-3 mb-6">
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setShowNewChat(false); setSearchUsers(""); }}>
-            <ArrowLeft size={16} />
-          </Button>
-          <h1 className="font-display text-xl font-bold">New Message</h1>
-        </div>
-        <div className="relative mb-4">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <Input placeholder="Search by name or username..." className="pl-10 h-11" value={searchUsers} onChange={e => setSearchUsers(e.target.value)} autoFocus />
-        </div>
-        <div className="space-y-1">
-          {!debouncedSearchUsers ? (
-            <>
-              <p className="text-[11px] uppercase tracking-[0.25em] text-muted-foreground mb-2">Active now</p>
-              {activeChatSuggestions.map(profile => (
-                <motion.button
-                  key={profile.user_id}
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-secondary/50 transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => startConversation.mutate(profile.user_id)}
-                  disabled={startConversation.isPending}
-                >
-                  <div className="w-10 h-10 rounded-full bg-secondary flex items-center justify-center overflow-hidden">
-                    {profile.avatar_url ? <img src={profile.avatar_url} alt="" className="w-full h-full object-cover" /> : <User size={16} className="text-muted-foreground" />}
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm font-medium">{profile.display_name || "Artist"}</p>
-                    {profile.username && <p className="text-[11px] text-muted-foreground">@{profile.username}</p>}
-                  </div>
-                  {startConversation.isPending ? (
-                    <div className="h-4 w-4 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
-                  ) : (
-                    <MessageCircle size={16} className="text-muted-foreground" />
-                  )}
-                </motion.button>
-              ))}
-              {!activeChatSuggestions.length && (
-                <p className="text-sm text-muted-foreground text-center py-8">No active artists right now. Start typing to search everyone else.</p>
-              )}
-            </>
-          ) : (
-            <>
-              {searchResults.map(profile => (
-                <motion.button
-                  key={profile.user_id}
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  className="w-full flex items-center gap-3 p-3 rounded-lg hover:bg-secondary/50 transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => startConversation.mutate(profile.user_id)}
-                  disabled={startConversation.isPending}
-                >
-                  <div className="w-10 h-10 rounded-full bg-secondary flex items-center justify-center overflow-hidden">
-                    {profile.avatar_url ? <img src={profile.avatar_url} alt="" className="w-full h-full object-cover" /> : <User size={16} className="text-muted-foreground" />}
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm font-medium">{profile.display_name || "Artist"}</p>
-                    {profile.username && <p className="text-[11px] text-muted-foreground">@{profile.username}</p>}
-                  </div>
-                  {startConversation.isPending ? (
-                    <div className="h-4 w-4 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
-                  ) : (
-                    <MessageCircle size={16} className="text-muted-foreground" />
-                  )}
-                </motion.button>
-              ))}
-              {debouncedSearchUsers.length > 1 && searchResults.length === 0 && (
-                <p className="text-sm text-muted-foreground text-center py-8">No active artists found</p>
-              )}
-            </>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   // ======================== CONVERSATION LIST ========================
   return (
     <div className="p-6 md:p-8 max-w-5xl">
@@ -1841,24 +1715,20 @@ const sendMessage = useMutation({
           <h1 className="font-display text-2xl md:text-3xl font-extrabold text-foreground">
             Messages<span className="text-primary">.</span>
           </h1>
-          <p className="text-muted-foreground mt-1 text-sm">Connect and collaborate with other artists.</p>
         </div>
-        <Button variant="hero" size="sm" onClick={() => setShowNewChat(true)}>
-          <Plus size={16} /> New Chat
-        </Button>
       </div>
 
       {/* Search & Archive toggle */}
       <div className="flex gap-2 mb-4">
-        {conversations.length > 0 && (
+        {uniqueChatThreads(conversations as ConversationWithDetails[]).length > 0 && (
           <div className="relative flex-1">
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input placeholder="Search conversations..." className="pl-10 h-10" value={searchConvos} onChange={e => setSearchConvos(e.target.value)} />
           </div>
         )}
-        {archivedConvos.size > 0 && (
+        {conversations.some((c) => archivedConvos.has(c.id)) && (
           <Button variant={showArchived ? "secondary" : "outline"} size="sm" className="h-10 shrink-0" onClick={() => setShowArchived(!showArchived)}>
-            <Archive size={14} className="mr-1" /> {showArchived ? "Inbox" : `Archived (${archivedConvos.size})`}
+            <Archive size={14} className="mr-1" /> {showArchived ? "Inbox" : `Archived (${uniqueChatThreads(conversations as ConversationWithDetails[]).filter((c) => archivedConvos.has(c.id)).length})`}
           </Button>
         )}
       </div>
@@ -1886,7 +1756,7 @@ const sendMessage = useMutation({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium truncate">{other?.profile?.display_name || "Artist"}</p>
+                      <p className="text-sm font-medium truncate">{convo.group_name || other?.profile?.display_name || other?.profile?.username || "Account unavailable"}</p>
                       <div className="flex items-center gap-1 shrink-0 ml-2">
                         {isMuted && <BellOff size={10} className="text-muted-foreground" />}
                         {convo.lastMessage && <span className="text-[10px] text-muted-foreground">{formatTime(convo.lastMessage.created_at)}</span>}
@@ -1933,13 +1803,9 @@ const sendMessage = useMutation({
             </div>
             <h3 className="font-display font-bold text-lg text-foreground mb-1">{showArchived ? "No archived chats" : "No messages yet"}</h3>
             <p className="text-sm text-muted-foreground mb-4 max-w-sm">
-              {showArchived ? "Archived conversations will appear here." : "Start a conversation by finding artists to collaborate with."}
+              {showArchived ? "Archived conversations will appear here." : "Find a person in Search or open their profile to send a message."}
             </p>
-            {!showArchived && (
-              <Button variant="hero" size="sm" onClick={() => setShowNewChat(true)}>
-                <Plus size={16} /> Start Chatting
-              </Button>
-            )}
+            {!showArchived && <Button variant="outline" size="sm" asChild><Link to="/search">Find people</Link></Button>}
           </CardContent>
         </Card>
       )}

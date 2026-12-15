@@ -1,5 +1,10 @@
 # Roadmap
 
+## Messages cleanup
+- [x] Permanently clear existing chat, message and call history for all accounts.
+- [x] Remove artist wording and New Chat controls; deduplicate the chat list.
+- [x] Verify the signed-in empty inbox on desktop/mobile and chat-list rules.
+
 ## Rental platform conversion
 - [ ] Replace public experience and sales paths with rental catalog and item details.
 - [ ] Add supplier organization/listing management and persisted rental requests.
