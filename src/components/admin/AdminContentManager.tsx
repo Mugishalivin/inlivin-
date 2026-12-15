@@ -105,7 +105,7 @@ export function AdminContentManager() {
   const uploadPickedMedia = async () => {
     if (!mediaFile || !user?.id) return null;
     const safeName = mediaFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const path = `admin-content/${user.id}/${Date.now()}-${safeName}`;
+    const path = `${user.id}/admin-content/${Date.now()}-${safeName}`;
     const { error } = await supabase.storage.from("project-files").upload(path, mediaFile, { upsert: true });
     if (error) throw error;
     const { data } = supabase.storage.from("project-files").getPublicUrl(path);

@@ -140,7 +140,7 @@ function studioSetupMessage(feature: string) {
 
 async function uploadStudioFile(userId: string, file: File) {
   const ext = file.name.split(".").pop()?.toLowerCase() || "bin";
-  const path = `studio-assets/${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const path = `${userId}/studio-assets/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
   const { error } = await supabase.storage.from("project-files").upload(path, file, { upsert: true });
   if (error) throw error;
   const { data } = supabase.storage.from("project-files").getPublicUrl(path);

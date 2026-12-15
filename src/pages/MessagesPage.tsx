@@ -545,7 +545,7 @@ const sendMessage = useMutation({
       let attachment_marker = "";
       if (attachFile) {
         const ext = attachFile.name.split(".").pop() || "bin";
-        const path = `messages/${user!.id}/${Date.now()}.${ext}`;
+        const path = `${user!.id}/messages/${Date.now()}.${ext}`;
         const { error: uploadErr } = await supabase.storage.from("project-files").upload(path, attachFile, { upsert: true });
         if (uploadErr) throw uploadErr;
         const { data: urlData } = supabase.storage.from("project-files").getPublicUrl(path);
@@ -748,7 +748,7 @@ const sendMessage = useMutation({
 
   const uploadRecordedVoiceNote = useCallback(async (blob: Blob, duration: number) => {
     const file = new File([blob], `voice-note-${Date.now()}.webm`, { type: blob.type || "audio/webm" });
-    const path = `messages/${user!.id}/voice-notes/${Date.now()}.webm`;
+    const path = `${user!.id}/messages/voice-notes/${Date.now()}.webm`;
     const { error } = await supabase.storage.from("project-files").upload(path, file, { upsert: true });
     if (error) throw error;
     const { data } = supabase.storage.from("project-files").getPublicUrl(path);

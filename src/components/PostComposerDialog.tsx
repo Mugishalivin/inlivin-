@@ -68,7 +68,7 @@ export function PostComposerDialog({ open, onOpenChange, onCreated }: { open: bo
         let order = 0;
         for (const file of files) {
           const ext = file.name.split(".").pop() || "bin";
-          const path = `posts/${user.id}/${Date.now()}-${order}.${ext}`;
+          const path = `${user.id}/posts/${Date.now()}-${order}.${ext}`;
           const { error: uploadErr } = await supabase.storage.from("project-files").upload(path, file, { upsert: true });
           if (uploadErr) throw uploadErr;
           const { data: urlData } = supabase.storage.from("project-files").getPublicUrl(path);

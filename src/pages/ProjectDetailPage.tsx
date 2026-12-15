@@ -140,7 +140,7 @@ export default function ProjectDetailPage() {
   const uploadFile = useMutation({
     mutationFn: async (file: File) => {
       const folder = currentFolder === "/" ? "" : currentFolder;
-      const path = `${projectId}${folder}/${Date.now()}_${file.name}`;
+      const path = `${user!.id}/${projectId}${folder}/${Date.now()}_${file.name}`;
       const { error: uploadErr } = await supabase.storage.from("project-files").upload(path, file, { upsert: true });
       if (uploadErr) throw uploadErr;
       const { data: urlData } = supabase.storage.from("project-files").getPublicUrl(path);

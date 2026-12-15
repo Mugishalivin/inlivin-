@@ -22,7 +22,7 @@ export async function uploadItemImage(
     }
 
     const fileExt = file.name.split(".").pop()?.toLowerCase() || "jpg";
-    const path = `marketplace/${userId}/${Date.now()}.${fileExt}`;
+    const path = `${userId}/marketplace/${Date.now()}.${fileExt}`;
 
     console.log("📁 Upload path:", path);
 
@@ -77,7 +77,7 @@ export async function uploadDigitalFile(
     }
 
     const fileExt = file.name.split(".").pop()?.toLowerCase() || "zip";
-    const path = `digital-products/${userId}/${Date.now()}_${file.name}`;
+    const path = `${userId}/digital-products/${Date.now()}_${file.name}`;
 
     console.log("📁 Upload path:", path);
 

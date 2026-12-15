@@ -160,7 +160,7 @@ export default function CreateEventPage() {
       let cover_url = null;
       if (coverFile) {
         const ext = coverFile.name.split(".").pop()?.toLowerCase() || "jpg";
-        const path = `events/${user.id}/${Date.now()}.${ext}`;
+        const path = `${user.id}/events/${Date.now()}.${ext}`;
         const { error } = await supabase.storage.from("project-files").upload(path, coverFile, { upsert: true });
         if (error) throw error;
         const { data } = supabase.storage.from("project-files").getPublicUrl(path);
@@ -191,7 +191,7 @@ export default function CreateEventPage() {
         for (let i = 0; i < mediaItems.length; i++) {
           const media = mediaItems[i];
           const ext = media.file.name.split(".").pop()?.toLowerCase() || (media.type === 'video' ? 'mp4' : 'jpg');
-          const path = `event-media/${eventData.id}/${Date.now()}_${i}.${ext}`;
+          const path = `${user.id}/event-media/${eventData.id}/${Date.now()}_${i}.${ext}`;
           const { error: uploadError } = await supabase.storage.from("project-files").upload(path, media.file, { upsert: true });
           if (uploadError) throw uploadError;
           const { data } = supabase.storage.from("project-files").getPublicUrl(path);

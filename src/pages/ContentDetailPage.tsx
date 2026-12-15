@@ -90,41 +90,10 @@ export default function ContentDetailPage() {
       if (!messageText.trim()) throw new Error("Message cannot be empty.");
       if (item.created_by === user.id) throw new Error("You cannot message yourself.");
 
-      const { data: myConvos, error: convoFindErr } = await supabase
-        .from("conversation_participants")
-        .select("conversation_id")
-        .eq("user_id", user.id);
-      if (convoFindErr) throw convoFindErr;
-
-      let conversationId: string | null = null;
-      for (const row of myConvos ?? []) {
-        const { data: otherParticipant } = await supabase
-          .from("conversation_participants")
-          .select("id")
-          .eq("conversation_id", row.conversation_id)
-          .eq("user_id", item.created_by)
-          .single();
-        if (otherParticipant) {
-          conversationId = row.conversation_id;
-          break;
-        }
-      }
-
-      if (!conversationId) {
-        const { data: convo, error: createConvoErr } = await supabase.from("conversations").insert({}).select().single();
-        if (createConvoErr) throw createConvoErr;
-        conversationId = convo.id;
-
-        const { error: addSelfErr } = await supabase
-          .from("conversation_participants")
-          .insert({ conversation_id: conversationId, user_id: user.id });
-        if (addSelfErr) throw addSelfErr;
-
-        const { error: addOtherErr } = await supabase
-          .from("conversation_participants")
-          .insert({ conversation_id: conversationId, user_id: item.created_by });
-        if (addOtherErr) throw addOtherErr;
-      }
+      const { data: conversationId, error: convoErr } = await supabase.rpc("get_or_create_direct_conversation", {
+        _other_user_id: item.created_by,
+      });
+      if (convoErr || !conversationId) throw convoErr ?? new Error("Could not open the chat.");
 
       const message = `[From ${contentType}] ${messageText.trim()}\nContent ID: ${contentId}`;
       const { error: sendErr } = await supabase.from("messages").insert({

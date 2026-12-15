@@ -3758,6 +3758,10 @@ export type Database = {
         }
         Returns: boolean
       }
+      hidden_profile_user_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
       is_conversation_member: {
         Args: { _conversation_id: string; _user_id: string }
         Returns: boolean
