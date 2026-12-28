@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { ReportDialog } from "@/components/ReportDialog";
 import { UserBadge, BadgeChip, useUserBadge } from "@/components/UserBadge";
+import { PostMediaCarousel } from "@/components/PostMediaCarousel";
+import { PostComposerDialog } from "@/components/PostComposerDialog";
 import { FollowListDialog } from "@/components/profile/FollowListDialog";
 
 const categoryIcons: Record<string, any> = { music: Music, visual: Image, video: Video, other: FolderOpen };
@@ -97,6 +99,7 @@ export default function UserProfilePage() {
   };
   const [reportOpen, setReportOpen] = useState(false);
   const [selectedPost, setSelectedPost] = useState<any | null>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [commentText, setCommentText] = useState("");
 
   const { data: profile, isLoading } = useQuery({
@@ -399,7 +402,7 @@ export default function UserProfilePage() {
               <p className="text-xs text-muted-foreground">Recent updates, drops, and notes from this creator.</p>
             </div>
             {isOwnProfile && (
-              <Button variant="outline" size="sm" onClick={() => navigate("/feed")}>
+              <Button variant="outline" size="sm" onClick={() => setComposerOpen(true)}>
                 <Plus size={14} className="mr-1" /> New post
               </Button>
             )}
@@ -489,7 +492,7 @@ export default function UserProfilePage() {
                 <FileText size={28} className="mb-3 text-muted-foreground" />
                 <p className="text-sm text-muted-foreground">{isOwnProfile ? "You have not published any posts yet." : "No public posts yet."}</p>
                 {isOwnProfile && (
-                  <Button className="mt-4" size="sm" onClick={() => navigate("/feed")}>
+                  <Button className="mt-4" size="sm" onClick={() => setComposerOpen(true)}>
                     Create your first post
                   </Button>
                 )}
@@ -527,6 +530,7 @@ export default function UserProfilePage() {
         )}
       </motion.div>
 
+      <PostComposerDialog open={composerOpen} onOpenChange={setComposerOpen} onCreated={() => { queryClient.invalidateQueries({ queryKey: ["user-posts", userId] }); queryClient.invalidateQueries({ queryKey: ["dynamic-feed"] }); }} />
       <ReportDialog
         open={reportOpen}
         onOpenChange={setReportOpen}
@@ -543,22 +547,7 @@ export default function UserProfilePage() {
             <div className="grid min-w-0 md:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
               <div className="min-w-0 space-y-3 bg-muted p-3">
                 {selectedPost.media?.length > 0 ? (
-                  selectedPost.media.map((media: any, index: number) => media.media_type === "video" ? (
-                    <video
-                      key={media.id || index}
-                      src={media.media_url}
-                      className="block max-h-[65dvh] w-full object-contain"
-                      controls
-                      playsInline
-                    />
-                  ) : (
-                  <img
-                    key={media.id || index}
-                    src={media.media_url}
-                    alt={media.alt_text || `Post image ${index + 1}`}
-                    className="block max-h-[65dvh] w-full object-contain"
-                  />
-                  ))
+                  <PostMediaCarousel media={selectedPost.media} />
                 ) : (
                   <div className={`flex min-h-48 justify-center whitespace-pre-wrap break-words p-6 ${textThemes[selectedPost.textStyle.theme]} ${textAlignClasses[selectedPost.textStyle.align]}`}>
                     <div className="max-w-[92%]">

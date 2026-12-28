@@ -1,9 +1,9 @@
 # Roadmap
 
 ## Chat actions and post media
-- [ ] Permanent chat deletion and inbox return after unarchive.
-- [ ] Redesign post creation and use one swipeable photo/video frame with dots.
-- [ ] Verify chat rules and media behavior on desktop/mobile.
+- [x] Permanent chat deletion and inbox return after unarchive.
+- [x] Redesign post creation and use one swipeable photo/video frame with dots.
+- [x] Verify chat rules and media behavior on desktop/mobile.
 
 ## Messages cleanup
 - [x] Permanently clear existing chat, message and call history for all accounts.

@@ -1,11 +1,13 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { motion } from "framer-motion";
-import { ImagePlus, Loader2, Send, Tag, X } from "lucide-react";
+import { ImagePlus, Loader2, Send, X } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { supabase as supabaseRaw } from "@/integrations/supabase/client";
 const supabase: any = supabaseRaw;
+import { PostMediaCarousel, type PostMedia } from "@/components/PostMediaCarousel";
+import { appendPostFiles } from "@/lib/post-files";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -26,6 +28,13 @@ export function PostComposerDialog({ open, onOpenChange, onCreated }: { open: bo
   const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const [previewMedia, setPreviewMedia] = useState<PostMedia[]>([]);
+  useEffect(() => {
+    const media = files.map((file) => ({ media_url: URL.createObjectURL(file), media_type: file.type.startsWith("video/") ? "video" : "image", alt_text: file.name }));
+    setPreviewMedia(media);
+    return () => media.forEach((item) => URL.revokeObjectURL(item.media_url));
+  }, [files]);
+
   const reset = () => {
     setCaption("");
     setTagInput("");
@@ -44,7 +53,7 @@ export function PostComposerDialog({ open, onOpenChange, onCreated }: { open: bo
     if (!user) return;
     const content = caption.trim();
     if (!content && files.length === 0) {
-      toast.error("Add some text or an image to post");
+      toast.error("Add a caption, photo or video");
       return;
     }
     setIsSubmitting(true);
@@ -73,13 +82,14 @@ export function PostComposerDialog({ open, onOpenChange, onCreated }: { open: bo
           if (uploadErr) throw uploadErr;
           const { data: urlData } = supabase.storage.from("project-files").getPublicUrl(path);
           const isImage = file.type.startsWith("image/");
-          await supabase.from("post_media").insert({
+          const { error: mediaError } = await supabase.from("post_media").insert({
             post_id: post.id,
             media_url: urlData.publicUrl,
             media_type: isImage ? "image" : "video",
             display_order: order,
             alt_text: file.name,
           });
+          if (mediaError) throw mediaError;
           order += 1;
         }
       }
@@ -98,101 +108,47 @@ export function PostComposerDialog({ open, onOpenChange, onCreated }: { open: bo
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
+      <DialogContent className="max-h-[92dvh] overflow-y-auto p-0 sm:max-w-4xl" onInteractOutside={(event) => isSubmitting && event.preventDefault()}>
+        <DialogHeader className="border-b border-border px-5 py-4 text-left">
           <DialogTitle>Create a post</DialogTitle>
-          <DialogDescription>Share your work with the inlivin community.</DialogDescription>
+          <DialogDescription>Photos, videos and updates in one post.</DialogDescription>
         </DialogHeader>
-
-        <Textarea
-          autoFocus
-          value={caption}
-          onChange={(event) => setCaption(event.target.value)}
-          placeholder="What are you sharing today?"
-          className="min-h-[120px] resize-y"
-        />
-
-        {/* Tags */}
-        <div className="space-y-2">
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Tag size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-              <input
-                value={tagInput}
-                onChange={(event) => setTagInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    addTag();
-                  }
-                }}
-                placeholder="Add hashtags (e.g. music)"
-                className="h-10 w-full rounded-lg border border-input bg-background pl-9 pr-3 text-sm"
-              />
-            </div>
-            <Button variant="outline" size="sm" onClick={addTag} type="button">
-              Add
+        <div className="grid min-w-0 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-3 bg-muted/40 p-4">
+            <input ref={fileInputRef} type="file" aria-label="Post photos and videos" accept="image/*,video/*" multiple className="hidden" disabled={isSubmitting}
+              onChange={(event) => { setFiles((previous) => appendPostFiles(previous, Array.from(event.target.files ?? []))); event.target.value = ""; }} />
+            {files.length ? <div className="overflow-hidden rounded-xl border border-border">
+              <PostMediaCarousel media={previewMedia} onRemove={isSubmitting ? undefined : (index) => setFiles((previous) => previous.filter((_, i) => i !== index))} />
+            </div> : <button type="button" onClick={() => fileInputRef.current?.click()} className="flex aspect-square w-full flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-border bg-background text-muted-foreground focus-visible:outline focus-visible:outline-primary">
+              <ImagePlus size={36} /><span className="font-medium text-foreground">Choose photos and videos</span><span className="text-sm">Select multiple files together</span>
+            </button>}
+            <Button variant="outline" className="w-full" type="button" disabled={isSubmitting} onClick={() => fileInputRef.current?.click()}>
+              <ImagePlus size={16} className="mr-2" />{files.length ? "Add more media" : "Add photos / videos"}
             </Button>
           </div>
-          {tags.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {tags.map((tag) => (
-                <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-xs text-secondary-foreground">
-                  #{tag}
-                  <button type="button" onClick={() => setTags((prev) => prev.filter((item) => item !== tag))} className="text-muted-foreground hover:text-foreground" aria-label={`Remove #${tag}`}>
-                    <X size={11} />
-                  </button>
-                </span>
-              ))}
+          <div className="min-w-0 space-y-5 p-5">
+            <div className="space-y-2">
+              <label htmlFor="post-caption" className="text-sm font-medium">Caption</label>
+              <Textarea id="post-caption" value={caption} disabled={isSubmitting} onChange={(event) => setCaption(event.target.value)} placeholder="Write an update…" className="min-h-[160px] resize-y" />
             </div>
-          )}
-        </div>
-
-        {/* Media */}
-        <div className="space-y-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*,video/*"
-            multiple
-            className="hidden"
-            onChange={(event) => setFiles(Array.from(event.target.files ?? []))}
-          />
-          {files.length > 0 && (
-            <div className="grid grid-cols-3 gap-2">
-              {files.map((file, index) => (
-                <div key={index} className="relative aspect-square overflow-hidden rounded-lg bg-secondary">
-                  {file.type.startsWith("image/") ? (
-                    <img src={URL.createObjectURL(file)} alt={file.name} className="h-full w-full object-contain" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">🎬</div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setFiles((prev) => prev.filter((_, i) => i !== index))}
-                    className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white"
-                    aria-label="Remove file"
-                  >
-                    <X size={11} />
-                  </button>
-                </div>
-              ))}
+            <div className="space-y-2">
+              <label htmlFor="post-tags" className="text-sm font-medium">Hashtags</label>
+              <div className="flex gap-2">
+                <Input id="post-tags" value={tagInput} disabled={isSubmitting} onChange={(event) => setTagInput(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addTag(); } }} placeholder="Add a hashtag" className="min-w-0" />
+                <Button variant="outline" size="sm" onClick={addTag} disabled={isSubmitting} type="button">Add</Button>
+              </div>
+              <div className="flex flex-wrap gap-2">{tags.map((tag) => <span key={tag} className="inline-flex max-w-full items-center gap-1 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground"><span className="break-all">#{tag}</span><button type="button" disabled={isSubmitting} onClick={() => setTags((previous) => previous.filter((item) => item !== tag))} aria-label={`Remove #${tag}`}><X size={12} /></button></span>)}</div>
             </div>
-          )}
-          <Button variant="outline" className="w-full" type="button" onClick={() => fileInputRef.current?.click()}>
-            <ImagePlus size={15} className="mr-2" />
-            {files.length ? "Add more media" : "Add images / video"}
-          </Button>
+          </div>
         </div>
-
-        <div className="flex justify-end gap-2 pt-1">
-          <Button variant="ghost" onClick={() => onOpenChange(false)} type="button">
-            Cancel
-          </Button>
-          <Button onClick={submit} disabled={isSubmitting} className="min-w-[120px]">
-            {isSubmitting ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Send size={15} className="mr-2" />}
-            {isSubmitting ? "Posting..." : "Post"}
-          </Button>
+        <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-border bg-background px-5 py-4">
+          <span className="text-xs text-muted-foreground">{files.length ? `${files.length} media · One post` : "Text post"}</span>
+          <div className="flex gap-2">
+            <Button variant="ghost" disabled={isSubmitting} onClick={() => onOpenChange(false)} type="button">Cancel</Button>
+            <Button onClick={submit} disabled={isSubmitting || (!caption.trim() && !files.length)}>
+              {isSubmitting ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Send size={15} className="mr-2" />}{isSubmitting ? "Posting..." : "Post"}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>

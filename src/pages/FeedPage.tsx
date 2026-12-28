@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { PostMediaCarousel } from "@/components/PostMediaCarousel";
 import { PostComposerDialog } from "@/components/PostComposerDialog";
 
 type FeedKind = "post" | "project";
@@ -409,13 +410,7 @@ function FeedCard({ item, profile, onOpen, compact = false }: { item: FeedItem; 
         </div>
         <div className="bg-muted">
           {item.image ? (
-            <div className="space-y-2">
-            {item.media.map((media, index) => media.media_type === "video" ? (
-              <video key={index} src={media.media_url} className="block max-h-[65dvh] w-full object-contain" controls playsInline preload="metadata" />
-            ) : (
-              <img key={index} src={media.media_url} alt={media.alt_text || item.title} className="block max-h-[65dvh] w-full object-contain" loading="lazy" />
-            ))}
-            </div>
+            <PostMediaCarousel media={item.media} />
           ) : (
             item.kind === "post" ? (
               <div className={`flex min-h-48 justify-center whitespace-pre-wrap break-words p-5 ${textThemes[item.textStyle.theme]} ${textAlignClasses[item.textStyle.align]}`}>
