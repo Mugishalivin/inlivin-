@@ -1,0 +1,7 @@
+GRANT SELECT ON public.rental_listings, public.rental_organizations TO anon;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.rental_listings, public.rental_organizations TO authenticated;
+GRANT SELECT, INSERT ON public.rental_requests, public.contact_submissions TO authenticated;
+GRANT ALL ON public.rental_listings, public.rental_organizations, public.rental_requests, public.contact_submissions TO service_role;
+CREATE OR REPLACE FUNCTION public.notify_rental_request() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$ BEGIN IF TG_OP='INSERT' THEN INSERT INTO public.notifications(user_id,title,message,type,link) VALUES(NEW.supplier_id,'New rental request',NEW.contact_name || ' requested equipment.','rental','/rental-requests'); ELSIF NEW.status IS DISTINCT FROM OLD.status THEN INSERT INTO public.notifications(user_id,title,message,type,link) VALUES(CASE WHEN NEW.status='cancelled' THEN NEW.supplier_id ELSE NEW.requester_id END,'Rental request updated','Your rental request is ' || NEW.status || '.','rental','/rental-requests'); END IF; RETURN NEW; END $$;
+REVOKE ALL ON FUNCTION public.notify_rental_request() FROM public, anon, authenticated;
+CREATE TRIGGER rental_request_notification AFTER INSERT OR UPDATE OF status ON public.rental_requests FOR EACH ROW EXECUTE FUNCTION public.notify_rental_request();

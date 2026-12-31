@@ -50,6 +50,13 @@
       "when": 1797294933666,
       "tag": "0006_permanent_chat_deletion_and_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798706595909,
+      "tag": "0007_connect_rental_access_and_notifications",
+      "breakpoints": true
     }
   ]
 }
