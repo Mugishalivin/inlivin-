@@ -1,5 +1,11 @@
 # Roadmap
 
+## Homepage refresh and app checks
+- [x] Replace the artist homepage with a concise commercial rental introduction.
+- [x] Check public navigation, loaded photography, FAQ, registration links and the phone layout.
+- [x] Run all 9 existing tests and signed-in checks for Feed/composer, Messages, Search, Projects, Events, Studio, Settings and Analytics.
+- Full end-to-end calls, message delivery, uploads and destructive admin actions were not exercised in this review.
+
 ## Chat actions and post media
 - [x] Permanent chat deletion and inbox return after unarchive.
 - [x] Redesign post creation and use one swipeable photo/video frame with dots.
